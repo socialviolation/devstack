@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/socialviolation/devstack/internal/agentclient"
 	"github.com/socialviolation/devstack/internal/config"
 	"github.com/socialviolation/devstack/internal/migrate"
 	"github.com/socialviolation/devstack/internal/stack"
@@ -277,10 +278,12 @@ func fileIsUncommitted(dir, rel string) bool {
 // report and the commit instruction read one list, so that both mean the same
 // set of files.
 func devstackOwnedFiles() []string {
-	out := make([]string, 0, len(aiInstructionFiles)+3)
+	cfgPaths := agentclient.ConfigPaths()
+	out := make([]string, 0, len(aiInstructionFiles)+len(cfgPaths)+2)
 	out = append(out, agentsFileName)
 	out = append(out, aiInstructionFiles...)
-	return append(out, ".mcp.json", claudeSettingsRel)
+	out = append(out, ".mcp.json")
+	return append(out, cfgPaths...)
 }
 
 // agentFilesPresent names the files devstack owns that dir holds now. A

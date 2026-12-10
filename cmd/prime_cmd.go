@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/socialviolation/devstack/internal/agentclient"
 	"github.com/socialviolation/devstack/internal/config"
 	"github.com/socialviolation/devstack/internal/gitinfo"
 	"github.com/socialviolation/devstack/internal/replica"
@@ -52,8 +52,10 @@ To install it in Claude Code as a SessionStart hook, put this in
     }
   }
 
-With --json, devstack writes the hookSpecificOutput envelope that the hook
-expects. The plain output is for you to read.`,
+With --json, devstack writes the Claude Code hookSpecificOutput envelope. With
+--format, devstack writes the envelope that the named client expects: plain,
+claude, cursor, gemini, codex, antigravity or opencode. The plain output is for
+you to read.`,
 	SilenceUsage: true,
 	RunE:         runPrime,
 }
@@ -61,6 +63,7 @@ expects. The plain output is for you to read.`,
 func init() {
 	rootCmd.AddCommand(primeCmd)
 	primeCmd.Flags().Bool("json", false, "Write the Claude Code SessionStart hookSpecificOutput envelope")
+	primeCmd.Flags().String("format", "", "Output format for a hook client: plain, claude, cursor, gemini, codex, antigravity or opencode")
 }
 
 type workingStack struct {
@@ -105,6 +108,10 @@ func inferWorkingStack(ws *workspace.Workspace, service, branch string) *working
 
 func runPrime(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
+	format, _ := cmd.Flags().GetString("format")
+	if format == "" && asJSON {
+		format = "claude"
+	}
 
 	body, err := buildPrime()
 	if err != nil {
@@ -115,18 +122,12 @@ func runPrime(cmd *cobra.Command, args []string) error {
 		body = body[:primeCharBudget] + "\n… truncated. Run: devstack status"
 	}
 
-	if !asJSON {
-		fmt.Println(body)
-		return nil
+	out, err := agentclient.FormatPrime(format, body)
+	if err != nil {
+		return err
 	}
-	out := map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":     "SessionStart",
-			"additionalContext": body,
-		},
-	}
-	enc := json.NewEncoder(os.Stdout)
-	return enc.Encode(out)
+	_, err = os.Stdout.Write(out)
+	return err
 }
 
 func buildPrime() (string, error) {

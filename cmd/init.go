@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/socialviolation/devstack/internal/agentclient"
 	"github.com/socialviolation/devstack/internal/config"
 	"github.com/socialviolation/devstack/internal/stack"
 )
@@ -49,14 +50,19 @@ REFRESH ONLY (no --name, no --path, no --cmd)
   the file stays and your text stays. Where a file holds devstack content only,
   devstack deletes the file.
 
-SESSION BRIEFING (--claude-hook)
-  devstack writes a Claude Code SessionStart hook into .claude/settings.json.
-  Each session then starts with the live briefing that 'devstack prime' prints.
-  devstack merges the hook into the file. It keeps every other key, and every
-  hook that you declared before.
+SESSION BRIEFING (--hooks, --clients, --claude-hook)
+  devstack writes a session-start hook into the project configuration of each
+  detected agent client (Claude Code, Cursor, Gemini CLI, Codex, Antigravity
+  and OpenCode). Each session then starts with the live briefing that
+  'devstack prime' prints. devstack merges the hook into each file and keeps
+  every other key and hook.
 
-  CAUTION: this flag is off by default. The file .claude/settings.json is
-  committed, so the hook runs for every person who clones the repo.
+  Pass --hooks to wire every client devstack detects on this machine or in the
+  workspace. Pass --clients=claude,cursor (or --clients=all) to name clients
+  directly. Pass --claude-hook to wire Claude Code only.
+
+  CAUTION: hook flags are off by default. Project hook files are committed, so
+  the hook runs for every person who clones the repo.
 
 LANGUAGE DETECTION
   devstack looks in --path for a known file:
@@ -69,9 +75,10 @@ LANGUAGE DETECTION
 EXAMPLES
   devstack init --name=api --path=/dev/myorg/api --cmd="go run ."
   devstack init --name=api --path=/dev/myorg/api --cmd="go run ." --force
-  devstack init                      # refresh .mcp.json in the current directory
-  devstack init --all                # refresh .mcp.json in every service
-  devstack init --all --claude-hook  # also brief each Claude Code session`,
+  devstack init                                # refresh .mcp.json in the current directory
+  devstack init --all                          # refresh .mcp.json in every service
+  devstack init --all --hooks                  # also brief every detected agent client
+  devstack init --all --clients=claude,cursor  # brief named agent clients only`,
 	RunE: runInit,
 }
 
@@ -85,48 +92,117 @@ func init() {
 	initCmd.Flags().String("group", "", "Group to suggest for the service. To add the service to that group, run 'devstack group add'")
 	initCmd.Flags().Bool("all", false, "Refresh every service registered in the workspace")
 	initCmd.Flags().Bool("force", false, "Overwrite the service configuration that exists")
+	initCmd.Flags().Bool("hooks", false, "Write session-start hooks for every detected agent client, so each session runs 'devstack prime'")
+	initCmd.Flags().String("clients", "", "Comma-separated agent clients to wire hooks for (claude, cursor, gemini, codex, antigravity, opencode, or all). Implies --hooks")
 	initCmd.Flags().Bool("claude-hook", false, "Also write the Claude Code SessionStart hook into .claude/settings.json, so every session is briefed by 'devstack prime'")
+}
+
+type hookOptions struct {
+	hooks       bool
+	claudeHook  bool
+	clientsFlag string
+}
+
+func (o hookOptions) enabled() bool {
+	return o.hooks || o.claudeHook || strings.TrimSpace(o.clientsFlag) != ""
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
 	all, _ := cmd.Flags().GetBool("all")
 	name, _ := cmd.Flags().GetString("name")
+	hooks, _ := cmd.Flags().GetBool("hooks")
+	clientsFlag, _ := cmd.Flags().GetString("clients")
 	claudeHook, _ := cmd.Flags().GetBool("claude-hook")
 
+	opts := hookOptions{
+		hooks:       hooks,
+		claudeHook:  claudeHook,
+		clientsFlag: clientsFlag,
+	}
+
 	if all {
-		return runInitAll(claudeHook)
+		return runInitAllWithHooks(opts)
 	}
 	if name == "" {
-		return runInitRefresh(cmd, claudeHook)
+		return runInitRefresh(cmd, opts)
 	}
-	return runInitOnboard(cmd, claudeHook)
+	return runInitOnboard(cmd, opts)
 }
 
-// It is opt-in on purpose. .claude/settings.json is committed and shared with a
-// team, and a hook runs a command on every session of every person who clones
-// the repo. devstack changes that file only when someone asks for it.
-func applyClaudeHook(dir string, enabled bool) {
-	if !enabled {
-		return
+// resolveHookClients decides which agent clients receive session-start hooks.
+// Hook writing is opt-in because project hook files are committed and shared
+// with a team.
+func resolveHookClients(opts hookOptions, detectDirs ...string) ([]agentclient.Client, error) {
+	if !opts.enabled() {
+		return nil, nil
 	}
-	changed, err := ensureClaudeSessionHook(dir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ %v\n", err)
-		return
+
+	var clients []agentclient.Client
+	if strings.TrimSpace(opts.clientsFlag) != "" {
+		parsed, err := agentclient.ParseClients(opts.clientsFlag)
+		if err != nil {
+			return nil, err
+		}
+		clients = parsed
+	} else if opts.hooks {
+		detected := agentDetector.Detect(detectDirs...)
+		for _, d := range detected {
+			clients = append(clients, d.Client)
+		}
 	}
-	if changed {
-		fmt.Fprintf(os.Stderr, "✓ %s briefs each session with 'devstack prime'\n", filepath.Join(dir, claudeSettingsRel))
+
+	if opts.claudeHook && !hasClientID(clients, "claude") {
+		if c, ok := agentclient.ByID("claude"); ok {
+			clients = append(clients, c)
+		}
+	}
+
+	if len(clients) == 0 {
+		fmt.Fprintf(os.Stderr, "  devstack detected no agent client. To name clients directly, pass --clients=%s or --clients=all\n", strings.Join(agentclient.AllIDs(), ","))
+	}
+	return clients, nil
+}
+
+func hasClientID(clients []agentclient.Client, id string) bool {
+	for _, c := range clients {
+		if c.ID() == id {
+			return true
+		}
+	}
+	return false
+}
+
+func applyClientHooks(dir string, clients []agentclient.Client) {
+	for _, c := range clients {
+		changed, err := c.EnsureHook(dir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "✗ %v\n", err)
+			continue
+		}
+		if changed {
+			fmt.Fprintf(os.Stderr, "✓ %s briefs each %s session with 'devstack prime'\n", filepath.Join(dir, c.ConfigRel()), c.Name())
+		}
 	}
 }
 
-func claudeHookHint(enabled bool) {
-	if enabled {
+func hookHint(opts hookOptions, detectDirs ...string) {
+	if opts.enabled() {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "  To brief each Claude Code session automatically, run: devstack init --all --claude-hook\n")
+	detected := agentDetector.Detect(detectDirs...)
+	if len(detected) > 0 {
+		parts := make([]string, 0, len(detected))
+		for _, d := range detected {
+			parts = append(parts, fmt.Sprintf("%s (%s)", d.Client.ID(), strings.Join(d.Reasons, ", ")))
+		}
+		fmt.Fprintf(os.Stderr, "  Detected agent clients: %s\n", strings.Join(parts, ", "))
+		fmt.Fprintf(os.Stderr, "  To brief each session automatically, run: devstack init --all --hooks\n")
+		return
+	}
+	fmt.Fprintf(os.Stderr, "  To brief each session automatically, run: devstack init --all --clients=all\n")
 }
 
-func runInitRefresh(cmd *cobra.Command, claudeHook bool) error {
+func runInitRefresh(cmd *cobra.Command, opts hookOptions) error {
 	defaultService := viper.GetString("default_service")
 	workspacePath := viper.GetString("workspace")
 
@@ -153,6 +229,15 @@ func runInitRefresh(cmd *cobra.Command, claudeHook bool) error {
 		return fmt.Errorf("can not read the working directory: %w", err)
 	}
 
+	detectDirs := []string{cwd}
+	if workspacePath != "" && workspacePath != cwd {
+		detectDirs = append(detectDirs, workspacePath)
+	}
+	clients, err := resolveHookClients(opts, detectDirs...)
+	if err != nil {
+		return err
+	}
+
 	if err := refreshMCPJson(cwd, defaultService); err != nil {
 		fmt.Fprintf(os.Stderr, "✗ %v\n", err)
 	} else {
@@ -160,8 +245,8 @@ func runInitRefresh(cmd *cobra.Command, claudeHook bool) error {
 	}
 
 	reportChanges(os.Stderr, stripDir(cwd))
-	applyClaudeHook(cwd, claudeHook)
-	claudeHookHint(claudeHook)
+	applyClientHooks(cwd, clients)
+	hookHint(opts, detectDirs...)
 	return nil
 }
 
@@ -176,6 +261,10 @@ func reportChanges(w io.Writer, changes []fileChange) {
 }
 
 func runInitAll(claudeHook bool) error {
+	return runInitAllWithHooks(hookOptions{claudeHook: claudeHook})
+}
+
+func runInitAllWithHooks(opts hookOptions) error {
 	ws, err := resolveWorkspace("")
 	if err != nil {
 		return fmt.Errorf("can not find a workspace for the current directory: %w\nRun this command inside a registered workspace.", err)
@@ -197,6 +286,16 @@ func runInitAll(claudeHook bool) error {
 	}
 	sort.Strings(services)
 
+	detectDirs := make([]string, 0, len(services)+1)
+	detectDirs = append(detectDirs, ws.Path)
+	for _, svcName := range services {
+		detectDirs = append(detectDirs, cfg.ServicePaths[svcName])
+	}
+	clients, err := resolveHookClients(opts, detectDirs...)
+	if err != nil {
+		return err
+	}
+
 	fmt.Fprintf(os.Stderr, "devstack refreshes .mcp.json for %d services in workspace '%s'\n", len(services), ws.Name)
 
 	var errs []string
@@ -209,14 +308,14 @@ func runInitAll(claudeHook bool) error {
 		}
 		fmt.Fprintf(os.Stderr, "✓ %s (.mcp.json)\n", svcName)
 		reportChanges(os.Stderr, stripDir(svcPath))
-		applyClaudeHook(svcPath, claudeHook)
+		applyClientHooks(svcPath, clients)
 	}
 
 	reportChanges(os.Stderr, stripDir(ws.Path))
-	applyClaudeHook(ws.Path, claudeHook)
+	applyClientHooks(ws.Path, clients)
 	stripRepoRoots(ws.Path, cfg.ServicePaths, services)
-	errs = append(errs, refreshStackServices(ws.Name, claudeHook)...)
-	claudeHookHint(claudeHook)
+	errs = append(errs, refreshStackServices(ws.Name, clients)...)
+	hookHint(opts, detectDirs...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("%d services failed:\n%s", len(errs), strings.Join(errs, "\n"))
@@ -242,7 +341,7 @@ func stripRepoRoots(workspacePath string, servicePaths map[string]string, servic
 	}
 }
 
-func refreshStackServices(workspaceName string, claudeHook bool) []string {
+func refreshStackServices(workspaceName string, clients []agentclient.Client) []string {
 	recs, err := stack.LoadStore(workspaceName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: can not load stacks for workspace %q: %v\n", workspaceName, err)
@@ -272,7 +371,7 @@ func refreshStackServices(workspaceName string, claudeHook bool) []string {
 			}
 			fmt.Fprintf(os.Stderr, "✓ %s (stack %s) (.mcp.json)\n", name, rec.Name)
 			reportChanges(os.Stderr, stripDir(svc.RepoPath))
-			applyClaudeHook(svc.RepoPath, claudeHook)
+			applyClientHooks(svc.RepoPath, clients)
 			dirs = append(dirs, svc.RepoPath)
 		}
 	}
@@ -282,7 +381,7 @@ func refreshStackServices(workspaceName string, claudeHook bool) []string {
 	return errs
 }
 
-func runInitOnboard(cmd *cobra.Command, claudeHook bool) error {
+func runInitOnboard(cmd *cobra.Command, opts hookOptions) error {
 	wsFlag, _ := cmd.Flags().GetString("workspace")
 	name, _ := cmd.Flags().GetString("name")
 	path, _ := cmd.Flags().GetString("path")
@@ -303,6 +402,11 @@ func runInitOnboard(cmd *cobra.Command, claudeHook bool) error {
 	}
 
 	ws, err := resolveWorkspace(wsFlag)
+	if err != nil {
+		return err
+	}
+
+	clients, err := resolveHookClients(opts, ws.Path, path)
 	if err != nil {
 		return err
 	}
@@ -357,7 +461,8 @@ func runInitOnboard(cmd *cobra.Command, claudeHook bool) error {
 
 	reportChanges(os.Stderr, stripDir(path))
 
-	applyClaudeHook(path, claudeHook)
+	applyClientHooks(path, clients)
+	hookHint(opts, ws.Path, path)
 
 	if _, err := regenerateHostTiltfile(); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: can not generate the Tiltfile again: %v\n", err)

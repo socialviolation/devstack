@@ -195,7 +195,7 @@ func TestRunInitRefreshRefreshesStaleMCPJson(t *testing.T) {
 	writeFile(t, mcpFile, staleMCPJson)
 
 	t.Chdir(baseServiceDir)
-	if err := runInitRefresh(&cobra.Command{}, false); err != nil {
+	if err := runInitRefresh(&cobra.Command{}, hookOptions{}); err != nil {
 		t.Fatalf("runInitRefresh: %v", err)
 	}
 

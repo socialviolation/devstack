@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/socialviolation/devstack/internal/agentclient"
 	"github.com/socialviolation/devstack/internal/config"
 	"github.com/socialviolation/devstack/internal/doctor"
 	"github.com/socialviolation/devstack/internal/infra"
@@ -88,8 +88,9 @@ func reportWorkspaceDrift(w io.Writer, wsPath string) int {
 		for _, t := range unwired {
 			fmt.Fprintf(w, "- [warn] %-24s %s\n", t.Label, t.Dir)
 		}
-		fmt.Fprintln(w, "  A repository is connected when it holds .mcp.json and the SessionStart hook.")
-		fmt.Fprintln(w, "  To connect every service of this workspace, run: devstack init --all --claude-hook")
+		fmt.Fprintln(w, "  A repository is connected when it holds .mcp.json and a session-start hook.")
+		fmt.Fprintln(w, "  To connect every service of this workspace, run: devstack init --all --hooks")
+		fmt.Fprintln(w, "  For Claude Code only, run: devstack init --all --claude-hook")
 	}
 	if len(uncommitted) > 0 {
 		found += len(uncommitted)
@@ -156,18 +157,12 @@ func mcpPending(dir, service string) bool {
 }
 
 func hookPending(dir string) bool {
-	data, err := os.ReadFile(filepath.Join(dir, claudeSettingsRel))
-	if err != nil {
-		return true
+	for _, c := range agentclient.All() {
+		if !c.HookPending(dir) {
+			return false
+		}
 	}
-	settings := map[string]any{}
-	if json.Unmarshal(data, &settings) != nil {
-		return true
-	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	sessionStart, _ := hooks["SessionStart"].([]any)
-	_, changed := mergePrimeHook(sessionStart)
-	return changed
+	return true
 }
 
 // uncommittedAgentFiles reports whether dir holds an uncommitted change to a
