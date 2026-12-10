@@ -13,16 +13,9 @@ import (
 	"github.com/socialviolation/devstack/internal/workspace"
 )
 
-const stackParamDesc = "Optional. The SHORT name of the stack to read. " + stackTermDesc +
-	"If you omit it, the tool reads the shared set only, and a service that is not shared fails with an error that asks for this parameter. " +
-	"A stack name reads that stack's services. They run in the one host daemon as <workspace>:<service>:<stack> resources."
+const stackParamDesc = "Optional stack SHORT name to read. Omit to read the shared set only (non-shared services require this parameter)."
 
-const mutatingStackParamDesc = "Which stack to act on: the stack's SHORT name (for example 'import-review'). " +
-	"If you omit this parameter, the server's working directory decides. A stack worktree selects that stack. " +
-	"Every other directory selects no stack. Then only a shared service resolves: a service in the workspace \"shared:\" list. " +
-	"A service that is not shared runs only in a stack, so the call fails and asks for this parameter. " +
-	"Every stack uses a shared service. If you restart or stop one, you restart or stop the copy that every stack uses. " +
-	"An agent can not start, restart or stop a shared service. devstack refuses the call."
+const mutatingStackParamDesc = "Stack SHORT name (for example 'import-review'). If omitted, the working directory decides (stack worktree -> that stack; elsewhere -> shared set only, and a non-shared service fails: the call fails). An agent can not start, restart or stop a shared service."
 
 func resolveStackRecord(ws *workspace.Workspace, name string) (*stack.Record, error) {
 	if ws == nil {

@@ -1559,19 +1559,16 @@ func applyGrep(lines []string, re *regexp.Regexp, contextLines int) []string {
 
 func registerConfigureTool(mcpServer *server.MCPServer, tiltClient *tilt.Client, ws *workspace.Workspace) {
 	tool := mcp.NewTool("configure",
-		mcp.WithDescription("Read or set a runtime argument of the dev daemon.\n"+
-			"A Tiltfile sees an argument only when it calls config.parse or config.define_*. The Tiltfile that devstack generates calls neither. So on a daemon that devstack manages, this tool refuses a write. Such a write restarts every service and changes nothing.\n"+
-			"Where a Tiltfile does read arguments, call this tool with no key first, and read the arguments that are already set. A write REPLACES the whole list, and it silently drops every argument that you do not pass again. This tool sets one key, so every argument set earlier is dropped.\n"+
-			"Use this tool to change a feature flag, a mode, or another runtime setting. devstack restarts the services that the change affects.\n"+
-			"Boundary: this tool sets the arguments that the daemon itself reads when it generates the stack. For a config value that a service reads, use env_use (it points a scope at a named config env), env_set (it edits a named env's vars) or service_env (it edits one service's vars).\n"+
-			"An argument belongs to the one host daemon. It does not belong to the shared set or to a stack. So the stack parameter scopes nothing here, unlike on every other tool. It only requires that the named stack is up. A write with stack set changes the same single list as a write without it."),
+		mcp.WithDescription("Read or set a runtime argument on the host daemon (for service config vars, use env_use, env_set or service_env instead).\n"+
+			"devstack-managed daemon configs declare no runtime arguments, so writes are refused unless the daemon config opts in. "+
+			"Where supported, a write replaces the entire argument list — call with no key first to inspect current arguments. Arguments are daemon-wide (stack only checks that the stack is up)."),
 		mcp.WithString("key",
-			mcp.Description("The argument key (for example 'env', 'debug', 'profile'). To read the arguments that are set, omit both key and value."),
+			mcp.Description("Argument key (omit key and value to read current arguments)."),
 		),
 		mcp.WithString("value",
-			mcp.Description("The value to set (for example 'production', 'true', 'staging')."),
+			mcp.Description("Argument value."),
 		),
-		mcp.WithString("stack", mcp.Description("Optional. The SHORT name of a stack. The tool only checks that this stack is up. It sets the same arguments with or without it.")),
+		mcp.WithString("stack", mcp.Description("Optional stack SHORT name (checks that the stack is up; arguments are daemon-wide).")),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -1707,38 +1704,24 @@ func resumeTunnelForward(asked workspace.TunnelForward, last *workspace.TunnelFo
 
 func registerTunnelTool(mcpServer *server.MCPServer, tiltClient *tilt.Client, ws *workspace.Workspace) {
 	tool := mcp.NewTool("tunnel",
-		mcp.WithDescription("Forward this workspace's LOCAL service ports to a remote host over SSH, or from one. A remote machine can then reach the services that run on this dev box.\n\n"+
-			"Actions:\n"+
-			"  list    the ports a push forwards, with the exact service name of each and whether it serves now. It changes nothing.\n"+
-			"  status  what this workspace forwards now. Add planned=true to see what a push will forward instead. It reads this machine only.\n"+
-			"  check   ask the remote host what already holds the ports a push binds. It changes nothing. Run it before reclaim=true, which kills those processes.\n"+
-			"  push    expose local ports on the remote over ssh -R. This is the common case.\n"+
-			"  pull    bring ports from a source machine to here over ssh -L.\n"+
-			"  stop    tear down the forwards of this workspace. Narrow it with service.\n"+
-			"  restart stop the forwards of this workspace, then bring them back. It repeats the last push or pull.\n\n"+
-			"This tool needs key-based SSH access to the remote. Passwords do not work. If the keys are absent, the result tells you to run ssh-copy-id.\n"+
-			"It forwards only the ports that serve traffic now, and it skips a service that is idle or dead.\n"+
-			"Any host that you can reach over ssh works, and a plain ssh-config alias is one. A tailnet address is one such host, and not a requirement.\n"+
-			"This tool builds a new route to one named machine. If a service already answers on the tailnet, no tunnel is necessary: the urls tool reports the address that already reaches it.\n\n"+
-			"status and stop read the forwards that run, and not what discovery covers now. So they report and tear down the observability UI and the forwards of a stack, whether or not this call asked for them.\n"+
-			"After the first push or pull, devstack remembers the remote, the direction and the stack mapping. action=restart then repeats that same run.\n"+
-			"A parameter that you pass to restart wins over the saved one. devstack never restores reclaim, because it kills what holds the port on the far host.\n"),
+		mcp.WithDescription("Forward local service ports over SSH (key-based auth; use urls tool if already reachable on tailnet).\n"+
+			"Actions: list (ports push would forward), status (active forwards; planned=true for planned), check (inspect far-host ports before reclaim), push (ssh -R), pull (ssh -L), stop (tear down forwards), restart (repeat last push/pull with saved settings; never restores reclaim)."),
 		mcp.WithString("action", mcp.Required(),
-			mcp.Description("One of: list, status, check, push, pull, stop, restart. These read and change nothing: 'list', 'status', 'check'. (check does open an ssh session to read the far host's ports, and it alters nothing there.) These write: 'push', 'pull', 'stop', 'restart'. They start or kill ssh forwards, and push, pull and restart also save the remote.")),
+			mcp.Description("list | status | check (read-only) | push | pull | stop | restart (manages ssh forwards).")),
 		mcp.WithString("host",
-			mcp.Description("Remote host or SSH config alias (for example 'macbook'). It is optional where a default is saved for this workspace.")),
+			mcp.Description("Remote host or SSH alias (optional if saved for this workspace).")),
 		mcp.WithString("user",
-			mcp.Description("SSH user. It is optional, and it falls back to the saved user for this workspace.")),
+			mcp.Description("SSH user (optional; defaults to saved user).")),
 		mcp.WithString("service",
-			mcp.Description("Exact service names to limit the call to, comma-separated, as action=list prints them (CLI: --service). It is optional. The default is every service that serves traffic. For 'stop' the default is every forward that this workspace runs.")),
+			mcp.Description("Optional comma-separated exact service names to limit to.")),
 		mcp.WithBoolean("reclaim",
-			mcp.Description("Push only. Before devstack forwards, it kills whatever already holds these ports on the remote. CAUTION: this is destructive. It tears down forwards that belong to other stacks. Leave it off until a push fails to bind and you know that the port is yours.")),
+			mcp.Description("Push only (destructive): kill processes holding target ports on the remote before forwarding.")),
 		mcp.WithBoolean("stacks",
-			mcp.Description("Also forward every active feature stack. Each one uses its OWN allocated port. The far end reaches them at those ports, and not at the usual ones. The default is false. You can not combine this with as_declared_ports.")),
+			mcp.Description("Also forward active feature stacks on their allocated ports (incompatible with as_declared_ports).")),
 		mcp.WithString("as_declared_ports",
-			mcp.Description("Put ONE stack on the ports that its service manifests declare. Name the stack. The far end then reaches that stack at the usual addresses, and nobody has to reconfigure anything over there. This is the answer to \"let them test my stack on the usual URLs\". You can not combine this with stacks.")),
+			mcp.Description("Forward one named stack on its declared manifest ports (incompatible with stacks).")),
 		mcp.WithString("as_base",
-			mcp.Description("Deprecated. The old name of as_declared_ports.")),
+			mcp.Description("Deprecated alias for as_declared_ports.")),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(true),
 		mcp.WithIdempotentHintAnnotation(false),
@@ -2122,34 +2105,34 @@ func registerInvestigateTool(mcpServer *server.MCPServer, tiltClient *tilt.Clien
 	tool := mcp.NewTool("investigate",
 		mcp.WithDescription(desc),
 		mcp.WithString("trace_id",
-			mcp.Description("Specific trace ID to look up. If given, every other filter is ignored — including service, stack, since_minutes, limit and errors_only."),
+			mcp.Description("Look up a specific trace ID (ignores all other filters)."),
 		),
 		mcp.WithString("span_id",
-			mcp.Description("Specific span ID to look up. The tool finds the trace that holds this span, and it ignores every other filter. If you give trace_id, the tool ignores span_id."),
+			mcp.Description("Look up the trace holding a span ID (ignores other filters; ignored if trace_id is set)."),
 		),
 		mcp.WithString("service",
-			mcp.Description("Exact service name (for example 'api-service'). NOT a description or partial match. The tool applies it in mode 2 (attribute search) and in mode 3 (recent executions). Only mode 3 falls back to this repo's default service when you omit it. A trace_id/span_id lookup ignores it, and it returns every service's spans in that trace."),
+			mcp.Description("Exact service name for attribute search or recent executions (only recent executions defaults to this repo's service; ignored for trace_id/span_id)."),
 		),
 		mcp.WithString("stack",
-			mcp.Description("Whose telemetry to query, through the devstack.stack resource attribute. "+observability.StackScopeDesc+" The tool applies this parameter in mode 2 (attribute search) and in mode 3 (recent executions) ONLY. A trace_id/span_id lookup is not stack-filtered, and it returns the trace whichever service emitted it. 'devstack otel traces --stack' takes the same values. Combine it with 'service' to pin one service."),
+			mcp.Description("Filter by devstack.stack ("+observability.StackScopeDesc+"). Applies in mode 2 (attribute search) and mode 3 (recent executions) ONLY; trace_id/span_id lookup is not stack-filtered."),
 		),
 		mcp.WithString("attribute",
-			mcp.Description("Exact attribute key to search by (for example 'portfolio.id', 'user.id', 'process.id'). NOT natural language. Requires value parameter."),
+			mcp.Description("Exact span attribute key (for example 'user.id'); requires value."),
 		),
 		mcp.WithString("value",
-			mcp.Description("Exact value to match for the given attribute (for example '123'). NOT a pattern or description."),
+			mcp.Description("Exact attribute value to match."),
 		),
 		mcp.WithNumber("since_minutes",
-			mcp.Description("Look-back window in minutes, as an integer. The default is 30. To search further back, use a larger value, for example 60."),
+			mcp.Description("Look-back window in minutes (default 30)."),
 		),
 		mcp.WithNumber("limit",
-			mcp.Description("The maximum number of executions to expand. The default is 5."),
+			mcp.Description("Maximum executions to expand (default 5)."),
 		),
 		mcp.WithBoolean("errors_only",
-			mcp.Description("If true, the tool returns only the executions whose root span has an error status. The default is false."),
+			mcp.Description("Only return executions whose root span errored (default false)."),
 		),
 		mcp.WithBoolean("verbose",
-			mcp.Description("If true, the tool shows every span attribute and the full correlated logs. The default of false returns a compact view."),
+			mcp.Description("Show all span attributes and full correlated logs (default false)."),
 		),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),

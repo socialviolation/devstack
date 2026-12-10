@@ -703,12 +703,19 @@ func runStackList(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	fmt.Println("A stack that is up registers its services in the one host daemon, as <workspace>:<service>:<stack>.")
-	fmt.Printf("%-16s %-8s %-34s %-30s %s\n", "STACK", "STATUS", "SERVICES", "BRANCH", "AGE")
-	fmt.Println(strings.Repeat("-", 100))
+	stackW := 16
 	for _, s := range stacks {
-		fmt.Printf("%-16s %-8s %-34s %-30s %s\n",
-			shortStackName(s.Name, s.BaseName), s.Status,
+		if n := len(shortStackName(s.Name, s.BaseName)); n > stackW {
+			stackW = n
+		}
+	}
+	fmt.Println("A stack that is up registers its services in the one host daemon, as <workspace>:<service>:<stack>.")
+	fmt.Printf("%-*s %-8s %-34s %-30s %s\n", stackW, "STACK", "STATUS", "SERVICES", "BRANCH", "AGE")
+	fmt.Println(strings.Repeat("-", stackW+84))
+	anyCoverage := false
+	for _, s := range stacks {
+		fmt.Printf("%-*s %-8s %-34s %-30s %s\n",
+			stackW, shortStackName(s.Name, s.BaseName), s.Status,
 			truncateCell(strings.Join(s.Services, ", "), 34),
 			truncateCell(s.Branch, 30), stackAge(s.Created))
 		if s.Note != "" {
@@ -724,10 +731,11 @@ func runStackList(cmd *cobra.Command, args []string) error {
 			color.New(color.Faint).Printf("  template %s\n", s.Template)
 		}
 		for _, cov := range stack.CoverageOf(s.Groups, s.Services, baseGroups) {
+			anyCoverage = true
 			color.New(color.Faint).Printf("  %s\n", cov.Sentence())
 		}
 		if n := len(s.Log); n > 0 {
-			color.New(color.Faint).Printf("  %s ago  %s\n", stackAge(s.Log[n-1].At), s.Log[n-1].Text)
+			color.New(color.Faint).Printf("  latest note: %s ago  %s\n", stackAge(s.Log[n-1].At), s.Log[n-1].Text)
 		}
 		var links []string
 		for _, k := range sortedKeys(s.Ports) {
@@ -740,7 +748,9 @@ func runStackList(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 	color.New(color.Faint).Println("SERVICES are the members: the services this stack runs. It uses the shared set, and runs no other service.")
 	color.New(color.Faint).Println("STATUS up means that the stack's copies are in the daemon. It does not mean that they run. Each copy has its own state. Show it with: devstack status --stack <name>")
-	color.New(color.Faint).Println("\"covers group g (3/4). x is not in this stack\" is a group that devstack cut this stack to cover. The stack runs 3 of the 4 members. A group action reaches only the members the stack runs.")
+	if anyCoverage {
+		color.New(color.Faint).Println("\"covers group g (3/4). x is not in this stack\" is a group that devstack cut this stack to cover. The stack runs 3 of the 4 members. A group action reaches only the members the stack runs.")
+	}
 	color.New(color.Faint).Println("To replace what a stack is for, run: devstack stack note <name> \"...\"")
 	color.New(color.Faint).Println("To add a dated entry on where the work got to, run: devstack stack note <name> --add \"...\"")
 	return nil

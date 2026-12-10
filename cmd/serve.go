@@ -77,7 +77,7 @@ the manifest enables observability. The tunnel tools appear only when an ssh
 client is available. Call the 'environment' tool first to see what is available.
 
 The tools do not cover every command. Among the commands with no tool: upgrade,
-init, ports, dependencies, group add and remove, env list, show and
+init, panel, ports, dependencies, group add and remove, env list, show and
 remove, and every workspace command but topology. Run those in the shell.
 
 TRANSPORT
@@ -148,10 +148,15 @@ func serveStdio() error {
 }
 
 func buildMCPServer(ws *workspace.Workspace) *server.MCPServer {
+	opts := []server.ServerOption{
+		server.WithToolCapabilities(true),
+		server.WithInstructions(nvxmcp.ServerInstructions),
+	}
+	opts = append(opts, nvxmcp.GuardOptions(ws)...)
 	mcpServer := server.NewMCPServer(
 		"devstack",
 		"1.0.0",
-		append([]server.ServerOption{server.WithToolCapabilities(true)}, nvxmcp.GuardOptions(ws)...)...,
+		opts...,
 	)
 
 	host := viper.GetString("tilt.host")

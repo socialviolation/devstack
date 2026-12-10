@@ -22,26 +22,21 @@ import (
 // per-service telemetry evidence is reported by this tool's status action.
 func registerObservabilityTool(mcpServer *server.MCPServer, ws *workspace.Workspace, workspacePath string) {
 	tool := mcp.NewTool("observability",
-		mcp.WithDescription("Inspect this workspace's OpenTelemetry (OTEL) setup, see whether telemetry arrives, and change the OTEL configuration.\n"+
-			"Actions:\n"+
-			"- 'status' reads. It shows the enabled state, the backend, whether the collector runs, and the OTLP ports. It then gives evidence for every service this workspace declares: which of that service's runs (the shared set, and each feature stack) emitted spans in the last 15 minutes, the env each one ran under, the name each one reports for itself, a span count, and a confidence rating. This is the answer to \"is my service sending telemetry?\". It covers only the services declared in this workspace's configuration.\n"+
-			"- 'variants' reads. It shows the backend's own list of every service that reported telemetry in the last 15 minutes, with the stack, the env and a span count. The stack value \"shared\" is the label of the shared set. It lists a service whether or not devstack holds a manifest for it. This is the same data as `devstack otel services`. Use it when 'status' shows a service as silent, to see what reports instead: a different reported name, another stack, or another workspace.\n"+
-			"- 'config_on' writes configuration. It sets enabled=true, and it takes an optional backend (CLI: `devstack otel config on`).\n"+
-			"- 'config_off' writes configuration. It sets enabled=false (CLI: `devstack otel config off`).\n"+
-			"- 'config_set' writes configuration. It sets the backend, or a plugin config key such as upstream, or both (CLI: `devstack otel config set`).\n"+
-			"The three config_* actions write this workspace's manifest and nothing else. They start no process, and they stop none. To run the collector and to kill it, use `devstack otel start` and `devstack otel stop` in a shell. There is no MCP action for it.\n"+
-			"'config_on' also grants no new tool now. The collector starts on the next `devstack otel start` or `devstack workspace up`. devstack registers the trace-query tool (investigate) only when observability is enabled, and it registers the tools when the MCP server starts. So investigate will not appear in this session, and somebody must restart the MCP server. Sequence: config_on, start the collector, restart the MCP server, then query traces.\n"+
-			"While observability is disabled, no collector runs, and devstack pushes no OTEL export env down to the services."),
+		mcp.WithDescription("Inspect or configure this workspace's OpenTelemetry (OTEL) setup.\n"+
+			"Actions: 'status' (read-only: enabled state, backend, collector status, OTLP ports, and per-service span evidence over the last 15m), "+
+			"'variants' (read-only: every service/stack/env reporting to the backend in the last 15m, including undeclared names; stack \"shared\" = shared set), "+
+			"'config_on'/'config_off'/'config_set' (write workspace manifest only; start/stop the collector via `devstack otel start|stop` in a shell). "+
+			"After config_on, start the collector and restart the MCP server so the investigate tool registers."),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),
 		mcp.WithOpenWorldHintAnnotation(true),
 		mcp.WithString("action", mcp.Required(),
-			mcp.Description("One of: status, variants — read only, change nothing. config_on, config_off, config_set — each writes this workspace's manifest, and each starts and stops no process.")),
+			mcp.Description("status, variants — read only, change nothing. config_on, config_off, config_set — write workspace manifest only.")),
 		mcp.WithString("backend",
-			mcp.Description("The backend or plugin to use (for example 'openobserve', 'signoz', 'forwarding'). It is optional for config_on and for config_set. The default is openobserve. Every workspace shares that one small local backend.")),
+			mcp.Description("Optional backend/plugin for config_on/config_set (for example 'openobserve', 'signoz', 'forwarding'; default openobserve).")),
 		mcp.WithString("key",
-			mcp.Description("The plugin config key to set with 'config_set' (for example 'upstream', 'deployment_env'). It requires value.")),
+			mcp.Description("Plugin config key for config_set (for example 'upstream', 'deployment_env'); requires value.")),
 		mcp.WithString("value",
 			mcp.Description("Value for the given config key.")),
 	)

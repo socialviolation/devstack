@@ -45,7 +45,7 @@ SUBCOMMANDS
   devstack workspace remove     remove a workspace from the registry
   devstack workspace topology   the service graph: groups, needs, calls
   devstack workspace doctor     examine the manifests and the topology for problems
-  devstack workspace generate   rebuild the host daemon's Tiltfile from the manifests
+  devstack workspace generate   rebuild the host daemon configuration from the manifests
   devstack workspace open       open the dev daemon dashboard in the browser`,
 	// Default action: list
 	RunE: runWorkspaceList,

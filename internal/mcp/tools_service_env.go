@@ -20,31 +20,22 @@ import (
 func registerServiceEnvTool(mcpServer *server.MCPServer, ws *workspace.Workspace, workspacePath string) {
 	tool := mcp.NewTool("service_env",
 		mcp.WithDescription(
-			"Read and write the environment variables of a local service, in the config FILES of its checkout. This tool does not touch the running process. A write takes effect on the next generate and restart of the service that runs those files.\n\n"+
-				"Its stack parameter picks which CHECKOUT to read or write. Every other tool uses stack to pick which running service to act on.\n\n"+
-				"With no stack, it reads and writes the user's checkout. That checkout is the SOURCE that devstack builds the replica from. Nothing runs in it. A write there reaches a running shared service only after 'devstack workspace up' copies the machine-local config into the replica. A write with a stack named lands in that stack's worktree, which its service runs directly.\n\n"+
-				"Actions:\n"+
-				"  get    show the environment a service resolves to, with the rung that each value comes from.\n"+
-				"  diff   compare the resolved environment across several services, or across a group, side by side.\n"+
-				"  set    write one key and value to the manifest of ONE service (env.values) or to its .envrc. It reports a higher rung that overrides your value. To set a config value for every service pointed at a named environment, use env_set instead.\n"+
-				"  check  audit the resolved environment for a placeholder value (empty, or one that holds TODO, CHANGEME, <replace>, your-, or example.com). It also reports a key that some selected services set and the others do not.\n"+
-				"  drift  compare the resolved environment against what the repo of the service declares it needs, in the files its service manifest lists under config.sources.\n\n"+
-				"A service manifest is devstack.service.yaml, or devstack.<name>.yaml for each service after the first one in that directory. One directory declares as many services as it runs. Each service has its own manifest file.\n\n"+
-				"Run drift before you trust a local run of code that reads configuration. A declared key that is unset locally does not raise an error. The code falls back to its own default, so the service runs a different configuration from the one it stands in for.\n\n"+
-				"A rung is one layer of the environment precedence ladder. Lowest first: .envrc, workspace env.files, service env.files, workspace env.values, service env.values, active env (workspace, then service, then stack), devstack-computed. A higher rung overrides every rung below it.\n\n"+
-				"Use get to answer \"what is KEY set to\", because it resolves every rung. For the narrower question of which named config-patch env applies at each scope, and what that patch alone contributes, reach for env_which instead.\n"),
+			"Read or write a local service's environment variables in its checkout config files (does not touch the running process; takes effect on next generate + restart).\n"+
+				"Actions: get (resolved env + provenance rung), diff (side-by-side across services/group), set (write one key to service manifest or .envrc; use env_set for named config envs), check (audit placeholders and cross-service gaps), drift (compare against repo config.sources).\n"+
+				"A rung is a precedence layer (lowest first): .envrc, workspace env.files, service env.files, workspace env.values, service env.values, active env (workspace, service, stack), devstack-computed. "+
+				"With no stack, reads/writes the user's checkout (the source; reaches a running shared service only after 'devstack workspace up'). With stack set, reads/writes that stack's worktree directly. For which named config-patch env applies, reach for env_which instead."),
 		mcp.WithString("action",
 			mcp.Required(),
-			mcp.Description("One of: get, diff, check, drift — read only, change nothing. set — writes a file (the service's own manifest, or its .envrc)."),
+			mcp.Description("get, diff, check, drift — read only, change nothing. set — writes a file (service manifest or .envrc)."),
 		),
 		mcp.WithString("service",
-			mcp.Description("Exact service name. For diff, this can be a comma-separated list of two or more services."),
+			mcp.Description("Exact service name (or comma-separated list for diff)."),
 		),
 		mcp.WithString("group",
-			mcp.Description("Group name — a named set of services declared under 'groups' in the workspace manifest. It expands to its member services. The environment tool lists this workspace's group names."),
+			mcp.Description("Group name declared in the workspace manifest (listed by environment)."),
 		),
 		mcp.WithString("filter",
-			mcp.Description("Substring filter on key names (case-insensitive). Applies to get and diff."),
+			mcp.Description("Case-insensitive substring filter on key names (get and diff)."),
 		),
 		mcp.WithString("key",
 			mcp.Description("Env var key name (required for set)."),
@@ -53,21 +44,11 @@ func registerServiceEnvTool(mcpServer *server.MCPServer, ws *workspace.Workspace
 			mcp.Description("Env var value (required for set)."),
 		),
 		mcp.WithString("target",
-			mcp.Description(
-				"Where to write (required for set). "+
-					"'manifest' — the env.values of the service's own manifest. That file is devstack.service.yaml, or devstack.<name>.yaml for each service after the first one in that directory. devstack writes the file that declares THIS service, and never another service's file. The file holds absolute tool paths of this machine, so devstack treats it as machine-local. Each repo decides whether git ignores it. To see whether git ignores it, run git check-ignore -v on it. "+
-					"Use 'manifest' for devstack-managed config: service addresses, ports, URLs of other services, and feature flags. "+
-					"'envrc' — the service's local .envrc. Nobody commits it. "+
-					"Use 'envrc' for secrets and for anything that carries a credential: API keys, tokens, passwords, and DSNs with credentials. "+
-					"Keep secrets out of 'manifest' in every case. .envrc is the conventional credential store, nobody commits it, and direnv loads it.",
-			),
+			mcp.Description("Required for set: 'manifest' (service manifest env.values — non-secret config) or 'envrc' (local .envrc — secrets/credentials only)."),
 		),
 		mcp.WithString("stack",
 			mcp.Description(
-				optionalStackNameDesc+" "+
-					"Source-tree semantics, unlike the running-process semantics that 'stack' has on every other tool: it names the checkout to read and to write. "+
-					"Absent (the default) reads and writes the user's checkout. That checkout is the source. A write there reaches a running shared service only after 'devstack workspace up'. The tool never writes the replica, because nothing edits the replica. "+
-					"When you set it, the tool reads and writes the named stack's worktree of the service instead. So an agent edits its own stack's config, and never the checkout.",
+				optionalStackNameDesc+" Source-tree semantics: selects which checkout to read/write (omit = user checkout source, reaches shared only after 'devstack workspace up'; set = that stack's worktree).",
 			),
 		),
 		mcp.WithReadOnlyHintAnnotation(false),

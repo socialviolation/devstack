@@ -84,9 +84,9 @@ func reportWorkspaceDrift(w io.Writer, wsPath string) int {
 	found := 0
 	if len(unwired) > 0 {
 		found += len(unwired)
-		fmt.Fprintf(w, "\ndevstack wiring: devstack is not connected to %s\n", pluralRepos(len(unwired)))
+		fmt.Fprintf(w, "\nagent integration: devstack is not connected to %s\n", pluralRepos(len(unwired)))
 		for _, t := range unwired {
-			fmt.Fprintf(w, "- [warn] %-24s %s\n", t.Label, t.Dir)
+			fmt.Fprintf(w, "- [warn] %-24s %s (%s)\n", t.Label, t.Dir, wiringMissingSummary(t))
 		}
 		fmt.Fprintln(w, "  A repository is connected when it holds .mcp.json and a session-start hook.")
 		fmt.Fprintln(w, "  To connect every service of this workspace, run: devstack init --all --hooks")
@@ -145,6 +145,20 @@ func wiringPending(t migrateTarget) bool {
 		return true
 	}
 	return hookPending(t.Dir)
+}
+
+func wiringMissingSummary(t migrateTarget) string {
+	var missing []string
+	if t.Service != "" && mcpPending(t.Dir, t.Service) {
+		missing = append(missing, ".mcp.json")
+	}
+	if hookPending(t.Dir) {
+		missing = append(missing, "session-start hook")
+	}
+	if len(missing) == 0 {
+		return "out of date"
+	}
+	return "missing " + strings.Join(missing, ", ")
 }
 
 func mcpPending(dir, service string) bool {

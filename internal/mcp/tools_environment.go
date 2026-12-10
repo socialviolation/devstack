@@ -21,13 +21,8 @@ import (
 func registerEnvironmentTool(mcpServer *server.MCPServer, obsURL, workspaceName, workspacePath, defaultService string, ws *workspace.Workspace) {
 	tool := mcp.NewTool("environment",
 		mcp.WithDescription(
-			"Show the active workspace and the available tools. Call this tool first, to learn what you can do and can not do in this context. "+
-				stackTermDesc+
-				"A tool that acts on a service acts on the shared set or on one stack. The stack parameter names the stack by its short name. With no stack, a tool reaches only the shared services. A service that is not shared runs only in a stack, so name the stack. On start, stop and restart, the working directory can name the stack: a stack worktree selects that stack. "+
-				"A service manifest declares one service. One directory declares as many services as it runs. Where the directory holds one service, the file is devstack.service.yaml. Where it holds several, each file is devstack.<name>.yaml and names its service. Only 'devstack init' in a shell writes one. "+
-				"An 'env' here is a CONFIG-PATCH environment. That is a named set of config vars, for example 'staging'. env_use points a workspace, a service or a stack at one of them (CLI: devstack env use). status and env_which show which env each service points at. "+
-				"devstack is a LOCAL development environment. Its data is local and ephemeral, and it is not production. "+
-				"The tools available depend on this workspace's configuration. The investigate tool appears only where this workspace has observability. The observability tool is always there, and it is the tool that enables observability. The tunnel tool appears only when this machine has an ssh client.",
+			"Show the active workspace, stacks, services, groups, templates, config envs and available tools. Call this first when you need the current workspace catalog. "+
+				"Local dev only (ephemeral data). Optional tools: investigate (when observability is enabled; toggle via observability tool) and tunnel (when ssh is available).",
 		),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
@@ -54,10 +49,7 @@ func registerEnvironmentTool(mcpServer *server.MCPServer, obsURL, workspaceName,
 		if line := stacksSummary(ws); line != "" {
 			sb.WriteString(line)
 		}
-		sb.WriteString("shared set: the services in the workspace \"shared:\" list. They run once for the workspace, from the replica, and never in a stack. Every stack uses them. Nothing runs in the user's checkouts.\n" +
-			"  stacks: a stack runs only the services you name and the services they need. stack_up sets a stop time: DEVSTACK_STOP_AFTER after the up (default 24h). A stack that is down stays down. stack_extend adds time, and you can call it again.\n" +
-			"  start, stop and restart take the stack from stack=\"<name>\". With no stack, devstack reads it from the working directory. Outside a stack worktree, they reach only the shared services.\n" +
-			"  The shared tool works on the replica. action=\"path\" prints where a shared service runs from. action=\"sync\" moves the replica to the default branch tip and restarts the shared services that moved. devstack also runs that sync every hour. To see a change run now, put it in a stack.\n")
+		sb.WriteString("shared set: runs once from the replica (default branch tip, synced hourly; shared(action=\"sync\") syncs now). Outside a stack worktree, they reach only the shared services; put changes in a stack to run them.\n")
 		if line := servicesSummary(workspacePath, defaultService); line != "" {
 			sb.WriteString(line)
 		}
@@ -70,8 +62,8 @@ func registerEnvironmentTool(mcpServer *server.MCPServer, obsURL, workspaceName,
 		}
 		fmt.Fprintf(&sb, "tools: %s\n", strings.Join(visibleTools(ctx, tools), ", "))
 		if otelOn {
-			fmt.Fprintf(&sb, "recommended order: environment -> status -> observability -> process_logs/investigate\n")
-			fmt.Fprintf(&sb, "query scope: telemetry results stay inside this workspace. investigate's recent-executions mode defaults to every stack, the shared set and this repo's service. To narrow it, pass a stack's short name. Its attribute search has no default service. A trace_id/span_id lookup ignores service and stack entirely.\n")
+			fmt.Fprintf(&sb, "recommended order: environment -> status -> process_logs/investigate\n")
+			fmt.Fprintf(&sb, "query scope: results stay inside this workspace. investigate defaults to every stack, the shared set and this service; attribute search has no default service; trace_id/span_id lookup ignores service and stack.\n")
 		} else {
 			fmt.Fprintf(&sb, "recommended order: environment -> status -> process_logs\n")
 			fmt.Fprintf(&sb, "note: observability disabled — the investigate tool is not registered. Turn observability on with the observability tool (action=config_on).\n")

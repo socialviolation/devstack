@@ -15,31 +15,20 @@ import (
 
 func registerHooksTool(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 	tool := mcp.NewTool("hooks",
-		mcp.WithDescription("Inspect and test lifecycle hooks. A hook is a shell command that devstack runs on its own when a stack or a service changes state.\n"+
-			"Use action=\"list\" to see what is wired up before you create or destroy a stack. It tells you what will run, and what external state it touches. "+
-			"Use action=\"run\" to fire an event's hooks WITHOUT the lifecycle action. That is how you test a hook. It is also how you retry provisioning after a setup hook failed and left a stack created and unprovisioned.\n\n"+
-			"You do not call this tool to make hooks happen during normal work. stack_create, stack_add, stack_up, stack_down, stack_rm, start and stop fire their own events and report the result. This tool is for seeing what exists, and for running it again. "+
-			"stack_add is the one worth knowing: it fires stack.create for the services it added, and it fires stack.up as well when the stack is already up. It fires neither for the services already in the stack.\n\n"+
-			"You declare hooks in devstack.workspace.yaml, which the team shares. A 'services:' list there scopes a hook to named services. You also declare hooks in a service manifest, and those cover that service only. A service manifest is devstack.service.yaml, or devstack.<name>.yaml for each service after the first one in that directory. A feature stack inherits the workspace's hooks.\n\n"+
-			"A hook's command can name values that it can not know in advance, because devstack allocates a stack's ports when it creates the stack. "+
-			"${self.url} is the http URL of the service the hook runs for. ${self.port.<key>} is one of that service's ports, by manifest key. ${<service>.url} and ${<service>.port.<key>} are the same for another service in the event. "+
-			"'self' is the service, and not the stack. A hook also receives DEVSTACK_* environment variables, and the whole event as JSON on stdin.\n\n"+
-			"Events, each with a fixed firing point: "+strings.Join(config.HookEvents(), ", ")+". "+
-			"stack.create fires once the worktrees exist, the ports are allocated and the record is written. stack.destroy fires before devstack removes any of that, so a teardown hook can still read what the stack was allocated.\n\n"+
-			"A hook that fails on a SETUP event (stack.create, stack.up, service.start, workspace.up) skips the event's remaining hooks, and the tool returns it as an error. devstack does NOT roll the lifecycle action back: the stack exists, and it is not fully provisioned. "+
-			"Fix the hook and run the event again here with action=\"run\", rather than create the stack again. The hooks themselves decide what happens to a hook that already succeeded, because devstack fires all of them again. So write a hook that provisions external state to tolerate a second run.\n\n"+
-			"A hook that fails on a TEARDOWN event (stack.destroy, stack.down, service.stop, workspace.down) is reported and skipped, and the teardown still completes. So a broken hook can never leave a stack that nobody can remove. The external state that the hook was to clean up is probably still there. "+
-			"stack.destroy is the one failure with NO retry: the removal deletes the record that ${self...} resolves against. devstack prints the resolved URLs at the point of failure, and somebody has to do the cleanup by hand. Pass that on, rather than report a clean teardown."),
+		mcp.WithDescription("Inspect or test workspace/service lifecycle hooks (declared in devstack.workspace.yaml or service manifests).\n"+
+			"action=\"list\" shows declared hooks, events ("+strings.Join(config.HookEvents(), ", ")+"), error policies and commands. "+
+			"action=\"run\" fires an event's hooks without performing the lifecycle action (useful for testing or retrying failed setup provisioning). "+
+			"Normal lifecycle tools fire their own hooks automatically. Setup hook failures leave the resource unprovisioned; teardown failures are reported and skipped (stack.destroy can not be retried — clean up external state using the printed URLs)."),
 		mcp.WithString("action",
 			mcp.Enum("list", "run"),
-			mcp.Description("\"list\" is the default. It prints every declared hook, with the event that fires it, the file that declares it, its error policy, its timeout, and the shell command it runs word for word. Read that before you trigger it, to see what external state it touches. \"run\" fires an event's hooks now, and it does not perform the lifecycle action itself.")),
+			mcp.Description("\"list\" (default) lists declared hooks and commands. \"run\" fires an event's hooks without the lifecycle action.")),
 		mcp.WithString("event",
 			mcp.Enum(config.HookEvents()...),
-			mcp.Description("Event name. Required for action=\"run\". Optional filter for action=\"list\".")),
+			mcp.Description("Lifecycle event name. Required for action=\"run\"; optional filter for action=\"list\".")),
 		mcp.WithString("stack",
-			mcp.Description("Stack SHORT name to resolve against, so that a hook's ${self...} references resolve to THAT stack's allocated ports. Omit it for the workspace and its shared set, which use the pinned ports.")),
+			mcp.Description("Stack SHORT name to resolve ${self...} port references against. Omit for workspace/shared ports.")),
 		mcp.WithString("services",
-			mcp.Description("Comma-separated service names that form the event's service set, for action=\"run\". The default is the stack's members, or every service in the workspace.")),
+			mcp.Description("Comma-separated service names for action=\"run\" (default: stack members or all workspace services).")),
 		mcp.WithReadOnlyHintAnnotation(false),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(false),

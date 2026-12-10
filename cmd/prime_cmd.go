@@ -13,6 +13,7 @@ import (
 	"github.com/socialviolation/devstack/internal/agentclient"
 	"github.com/socialviolation/devstack/internal/config"
 	"github.com/socialviolation/devstack/internal/gitinfo"
+	"github.com/socialviolation/devstack/internal/hooks"
 	"github.com/socialviolation/devstack/internal/replica"
 	"github.com/socialviolation/devstack/internal/selfcheck"
 	"github.com/socialviolation/devstack/internal/stack"
@@ -119,7 +120,11 @@ func runPrime(cmd *cobra.Command, args []string) error {
 		body = fmt.Sprintf("devstack: can not brief this directory: %v", err)
 	}
 	if len(body) > primeCharBudget {
-		body = body[:primeCharBudget] + "\n… truncated. Run: devstack status"
+		cut := body[:primeCharBudget]
+		if nl := strings.LastIndexByte(cut, '\n'); nl > primeCharBudget/2 {
+			cut = cut[:nl]
+		}
+		body = cut + "\n… truncated. Run: devstack status or devstack --help"
 	}
 
 	out, err := agentclient.FormatPrime(format, body)
@@ -557,21 +562,35 @@ func writePrimeSafety(b *strings.Builder) {
 func writePrimeApplies(b *strings.Builder, ws *workspace.Workspace, rw *config.ResolvedWorkspace) {
 	var lines []string
 	if envs := sortedEnvNames(rw); len(envs) > 0 {
-		lines = append(lines, fmt.Sprintf("  environments  active: %s. Each environment sets different configuration values.", orDash(rw.Manifest.Workspace.Env)))
-		lines = append(lines, fmt.Sprintf("                %-10s %s", "NAME", "PURPOSE"))
+		hasPurpose := false
 		for _, n := range envs {
-			marker := " "
-			if n == rw.Manifest.Workspace.Env {
-				marker = "▸"
+			if firstLine(rw.Manifest.Environments[n].Description, 84) != "" {
+				hasPurpose = true
+				break
 			}
-			desc := firstLine(rw.Manifest.Environments[n].Description, 84)
-			if desc == "" {
-				desc = "(no purpose recorded)"
-			}
-			lines = append(lines, fmt.Sprintf("              %s %-10s %s", marker, n, desc))
 		}
-		lines = append(lines, "                Every environment sets values. A blank PURPOSE means only that nobody wrote down why.")
-		lines = append(lines, "                To see the values one sets, run: devstack env which --service <svc>")
+		if !hasPurpose {
+			lines = append(lines,
+				fmt.Sprintf("  environments  active: %s · available: %s", orDash(rw.Manifest.Workspace.Env), strings.Join(envs, ", ")),
+				"                To see the values one sets, run: devstack env which --service <svc>",
+			)
+		} else {
+			lines = append(lines, fmt.Sprintf("  environments  active: %s. Each environment sets different configuration values.", orDash(rw.Manifest.Workspace.Env)))
+			lines = append(lines, fmt.Sprintf("                %-10s %s", "NAME", "PURPOSE"))
+			for _, n := range envs {
+				marker := " "
+				if n == rw.Manifest.Workspace.Env {
+					marker = "▸"
+				}
+				desc := firstLine(rw.Manifest.Environments[n].Description, 84)
+				if desc == "" {
+					desc = "(no purpose recorded)"
+				}
+				lines = append(lines, fmt.Sprintf("              %s %-10s %s", marker, n, desc))
+			}
+			lines = append(lines, "                Every environment sets values. A blank PURPOSE means only that nobody wrote down why.")
+			lines = append(lines, "                To see the values one sets, run: devstack env which --service <svc>")
+		}
 	}
 
 	if names := rw.Manifest.TemplateNames(); len(names) > 0 {
@@ -609,6 +628,21 @@ func sortedEnvNames(rw *config.ResolvedWorkspace) []string {
 }
 
 func countHooks(ws *workspace.Workspace, rw *config.ResolvedWorkspace) int {
+	if ws != nil {
+		total := 0
+		ok := true
+		for _, event := range config.HookEvents() {
+			ev, src, err := hooks.Context(ws, "", event, nil)
+			if err != nil {
+				ok = false
+				break
+			}
+			total += len(hooks.Resolve(ev, src))
+		}
+		if ok {
+			return total
+		}
+	}
 	n := len(rw.Manifest.Hooks)
 	for _, svc := range rw.Services {
 		if svc.Manifest != nil {
@@ -633,31 +667,17 @@ func writePrimeWhatThisIs(b *strings.Builder) {
 
 func writePrimeTerms(b *strings.Builder) {
 	section(b, "TERMS")
-	b.WriteString("  stack       the services you cut for one feature: the services you name, and the services they need.\n")
-	b.WriteString("              It has its own branch, its own worktrees and its own ports. A stack does not pull in\n")
-	b.WriteString("              a service that calls a member\n")
-	b.WriteString("  member      a service that a stack runs. `stack add` and `stack remove` change the members of a stack\n")
-	b.WriteString("  needs       a service edge in devstack.service.yaml. A stack runs each service its members need.\n")
-	b.WriteString("              A `calls` edge pulls in nothing: if the stack does not run the callee, devstack warns\n")
-	b.WriteString("  shared set  the services every stack uses, for example databases. They run once per workspace, from\n")
-	b.WriteString("              the replica. The replica is one git worktree for each repository, at the default branch tip.\n")
-	b.WriteString("              devstack refreshes the replica every hour.\n")
-	b.WriteString("              An edit in your checkout reaches the shared set only through the default branch\n")
-	b.WriteString("  copy        one running instance of a service: the shared copy, or the copy in one stack. Each stack\n")
-	b.WriteString("              runs its own copy of each member, on its own port. Run `devstack status` before you\n")
-	b.WriteString("              decide that a copy is down\n")
-	b.WriteString("A new stack is down. Its stop time starts at `stack create`. A stack that is down stays down.\n")
-	fmt.Fprintf(b, "`stack up` sets a new stop time, %s after the up. DEVSTACK_STOP_AFTER sets this time (default 24h).\n", stopWindowText())
-	b.WriteString("At the stop time, devstack stops the stack and keeps its worktrees. To push the stop time back,\n")
-	b.WriteString("call the stack_extend tool (CLI: `devstack stack extend <name> <hours>`).\n")
-	b.WriteString(wrapText(stack.ExtendRule(), 104) + "\n")
-	b.WriteString("To start a stopped stack, run `devstack stack up <name>`.\n")
-	b.WriteString("A command that starts, stops or restarts a stack service names the stack with `--stack <name>`.\n")
-	b.WriteString("With no flag it uses the stack your directory is in. Outside a stack, it acts only on a shared service.\n")
-	b.WriteString("An agent can read a shared service. It can not start, stop or restart one, because every stack uses it.\n")
-	b.WriteString("Each command names the copy it changed. A shared copy has no :stack suffix, so read that line to confirm it.\n")
-	b.WriteString("stacks.json, ports.json and each stack manifest are devstack's files. A hand edit can break them.\n")
-	b.WriteString("stack add and stack remove change them.\n")
+	b.WriteString("  stack       services cut for one feature (named services + their `needs` edges) with its own branch, worktrees and ports.\n")
+	b.WriteString("              A `calls` edge pulls in nothing; if the stack does not run the callee, devstack warns.\n")
+	b.WriteString("  member      a service that a stack runs (`stack add` / `stack remove`).\n")
+	b.WriteString("  shared set  services every stack uses (for example databases). Runs once per workspace from the replica (git worktrees\n")
+	b.WriteString("              at the default branch tip, refreshed every hour). An edit in your checkout reaches it only via the default branch.\n")
+	b.WriteString("  copy        one running instance of a service (shared copy or stack copy on its own port). Run `devstack status` before assuming down.\n")
+	fmt.Fprintf(b, "A new stack is down; `stack up` sets its stop time %s ahead (DEVSTACK_STOP_AFTER). At stop time devstack stops it and keeps its worktrees.\n", stopWindowText())
+	b.WriteString("Push stop time back with `stack_extend` (CLI: `devstack stack extend <name> <hours>`). " + stack.ExtendRule() + "\n")
+	b.WriteString("A mutating command names the stack with `--stack <name>` (defaults to your worktree's stack). Outside a stack, it acts only on a shared service. Each command names the copy it changed.\n")
+	b.WriteString("An HTTP agent caller can read a shared service. It can not start, stop or restart one, because every stack uses it.\n")
+	b.WriteString("stacks.json, ports.json and stack manifests are managed by devstack (`stack add`/`stack remove`); do not hand-edit them.\n")
 	writePrimeStates(b)
 }
 
@@ -670,17 +690,15 @@ func writePrimeHerdr(b *strings.Builder, pane string) {
 }
 
 func writePrimeStates(b *strings.Builder) {
-	b.WriteString("\nSTATES. A stack is up or down. Up means that its copies are in the daemon. It does not mean that\n")
-	b.WriteString("they run. Down means that none of its copies are in the daemon. A copy has one of these states:\n")
-	b.WriteString("  running    the process is up and healthy\n")
-	b.WriteString("  starting   devstack started it and it is not ready yet\n")
-	b.WriteString("  building   its build step runs now\n")
-	b.WriteString("  erroring   it failed. Read its logs. If its memory limit killed it, raise `runtime.limits.memory`\n")
-	b.WriteString("             If it failed because a dependency was not up yet, restart this copy\n")
-	b.WriteString("  stopped    it is in the daemon, and it does not run. This is not a fault\n")
-	b.WriteString("  disabled   somebody stopped it on purpose\n")
-	b.WriteString("  down       it is not in the daemon. For a stack copy, its stack is down: run `devstack stack up <name>`\n")
-	b.WriteString("  unknown    the daemon does not answer. Run `devstack workspace up`\n")
+	b.WriteString("STATES: A stack is up or down (up = in daemon; down = run `devstack stack up <name>`). Copy states:\n")
+	b.WriteString("  running   up and healthy\n")
+	b.WriteString("  starting  started, not ready yet\n")
+	b.WriteString("  building  build step running\n")
+	b.WriteString("  erroring  failed — check logs (raise `runtime.limits.memory` if OOM, or restart if a dependency was not up)\n")
+	b.WriteString("  stopped   in daemon, idle (not a fault)\n")
+	b.WriteString("  disabled  stopped on purpose\n")
+	b.WriteString("  down      not in daemon (stack is down)\n")
+	b.WriteString("  unknown   daemon not answering (run `devstack workspace up`)\n")
 }
 
 func writePrimeLiveCount(b *strings.Builder, ws *workspace.Workspace) {
@@ -890,9 +908,7 @@ func writePrimeInstances(b *strings.Builder, ws *workspace.Workspace, rw *config
 			b.WriteString("  devstack has built no replica yet, so the shared copy runs your checkout. It takes no --stack.\n")
 		}
 	}
-	b.WriteString("  To start, stop or restart a stack copy, name it: `--stack <name>`. With no flag the command\n")
-	b.WriteString("  uses the stack whose worktree you are in. Each command names the copy it changed, so read that line.\n")
-	b.WriteString("  To reach a copy over the network, use its port.\n")
+	b.WriteString("  Use a copy's port to reach it over the network.\n")
 }
 
 func replicaDir(ws *workspace.Workspace, service, fallback string) (string, bool) {

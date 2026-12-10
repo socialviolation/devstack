@@ -22,23 +22,15 @@ import (
 	"github.com/socialviolation/devstack/internal/workspace"
 )
 
-const stackShortNameDesc = "Feature stack SHORT name, for example 'import-review'. It is not the '<workspace>--<name>' full identity that telemetry and the host daemon resource names print. " +
-	stackTermDesc +
-	"The names \"shared\" and \"base\" are reserved. No stack can have either name. "
+const stackShortNameDesc = "Stack SHORT name (for example 'import-review', not '<workspace>--<name>'). \"shared\" and \"base\" are reserved. "
 
-const requiredStackNameDesc = stackShortNameDesc +
-	"This parameter is REQUIRED. Name a stack, and do not omit it."
+const requiredStackNameDesc = stackShortNameDesc + "REQUIRED."
 
-const optionalStackNameDesc = stackShortNameDesc +
-	"This parameter is OPTIONAL. If you omit it, the tool uses no stack."
+const optionalStackNameDesc = stackShortNameDesc + "OPTIONAL; omit to use no stack."
 
-const stackTermDesc = "A stack runs the services you name, the members of the groups you name, and the services they need. Each one runs in its own git worktree, on its own ports. " +
-	"A shared service is a service in the workspace \"shared:\" list. It runs once for the workspace, and never in a stack. Every stack uses it. The shared set is all the shared services. " +
-	"The shared set runs from the replica: one git worktree per repository, detached at the default branch tip. Nothing runs in the user's checkout. "
+const stackTermDesc = "A stack runs named services, groups and the services they need in isolated worktrees/ports. Shared services ('shared:') run once from the replica (default branch tip). Nothing runs in the user's checkout. "
 
-const serviceLinksDesc = "A service link is 'service/portKey=http://localhost:<port>'. It is the localhost URL of one port that this stack allocated for one of its services. " +
-	"The portKey is a key from the manifest ports of that service, for example 'http'. These ports belong to the stack. " +
-	"A service link is a localhost URL, so it works on this machine only. If a person on another machine needs an address for the same service, call the urls tool."
+const serviceLinksDesc = "Service links are 'service/portKey=http://localhost:<port>' (localhost only; call urls for remote addresses)."
 
 func registerStackTools(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 	registerStackCreateTool(mcpServer, ws)
@@ -68,25 +60,18 @@ func stackBranchNote(wt stack.WorktreeResult) string {
 
 func registerStackCreateTool(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 	tool := mcp.NewTool("stack_create",
-		mcp.WithDescription("Create a feature stack in THIS workspace. A stack runs only the services you name, the members of the groups you name, and the services they need. Each one runs in its own git worktree, on a port devstack allocates. Use this tool for the request 'I need a stack to work on X in services A and B'.\n"+
-			"A TEMPLATE is a named recipe for a stack in the workspace manifest. It gives services, groups and an optional environment. The environment tool lists the templates. Pass template, and repos only for extra services.\n"+
-			"A 'needs' edge in devstack.service.yaml pulls a service in. A 'calls' edge does not. devstack never pulls in the services that call a member. If a member calls or references a service that the stack does not run, devstack warns and names stack_add. Decide if the change needs that service. "+
-			"A shared service is never in a stack. Every stack uses the one shared set. "+
-			"A named service gets the stack's branch. A service that comes in through needs is detached at the default branch tip. To commit in one, name it with stack_add.\n"+
-			"devstack cuts each worktree from that repo's DEFAULT BRANCH as origin has it, and not from whatever the user's checkout has checked out. So a stack starts from what the team shipped, and half-finished work in a checkout does not come into the stack. To override this, use the 'from' parameter. To run the default branch with no branch of your own, use detach=true.\n"+
-			"Creation does not start the stack. A new stack is down, and stack_up is what runs it.\n"+
-			"The stop time starts at create. A stack that is down stays down. stack_up sets a new stop time: DEVSTACK_STOP_AFTER after the up (default 24h). "+
-			"stack_extend adds up to 24 hours per call. You can call it again: no limit applies to the total. devstack only stops a stack at its stop time. It never removes one.\n"+
-			"The tool returns each member with the reason it is in the stack, the worktree paths, the ref that devstack cut each worktree from, the service links, and any warnings. A warning names a checkout that holds work the stack does not have, or a service the stack does not run.\n"+
-			"This workspace can declare lifecycle HOOKS: shell commands that devstack runs on its own for this action. They can change state outside this machine, for example register a callback URL or provision a resource. They fire on their own, and their output is in the result below. A hook failure is returned as an error, and it means that the stack exists and is NOT fully provisioned. Do not report success. See the hooks tool. If you do not know what this workspace fires, run the hooks tool with action=\"list\" first. "+serviceLinksDesc),
+		mcp.WithDescription("Create a feature stack in this workspace (named services, groups, or a template, plus their 'needs' edges; never shared services or 'calls' callees). "+
+			"Worktrees are cut from each repo's DEFAULT BRANCH on origin, not from whatever the user's checkout has checked out (override with 'from', or detach=true). Named services get the stack branch; 'needs' deps are detached. "+
+			"A new stack is down; call stack_up to start it. Stacks stop automatically after DEVSTACK_STOP_AFTER (default 24h; extend with stack_extend). "+
+			"Fires lifecycle hooks (inspect with hooks action=\"list\"); a hook failure leaves the stack created but unprovisioned. "+serviceLinksDesc),
 		mcp.WithString("name", mcp.Required(),
-			mcp.Description("Stack name, for example 'login-fix'. The branch defaults to this name. For a real branch name, pass branch. The full stack identity becomes '<workspace>--<name>'. Every stack parameter across these tools takes the short name. The names \"shared\" and \"base\" are reserved. No stack can have either name.")),
+			mcp.Description("Stack SHORT name (for example 'login-fix', not '<workspace>--<name>'). Defaults to branch name. \"shared\" and \"base\" are reserved.")),
 		mcp.WithString("repos",
-			mcp.Description("Comma-separated exact service OR group names that this stack changes (for example 'frontend,backend' or 'core'). A group expands to its members. devstack adds the services that they need. A service that they only call does not come in, and devstack warns about it. devstack refuses a shared service. Give repos, template, or both.")),
+			mcp.Description("Comma-separated exact service or group names (non-shared). Give repos, template, or both.")),
 		mcp.WithString("template",
-			mcp.Description("Name of a template from the workspace manifest. Its services and groups become members, with repos added. If the template names an environment, the stack uses it, as env_use with stack does. The environment tool lists the templates.")),
+			mcp.Description("Workspace template name (listed by environment). Its services, groups and optional env apply, with repos added.")),
 		mcp.WithString("note",
-			mcp.Description("What this stack is for, in the author's words: a ticket URL, an issue key, or a sentence. devstack never derives this: the branch says what changed, and the note says why. stack_list shows it. It is optional. To edit it later, call stack_note.")),
+			mcp.Description("Optional purpose: the branch says what changed, and the note says why (ticket URL, issue key, or one-line summary; edit later via stack_note).")),
 		mcp.WithString("branch",
 			mcp.Description("Git branch for the worktrees of the changed repos. devstack creates it where it is absent, and attaches to it where it already exists. If the branch exists on origin, devstack fetches it and the stack tracks it. The default is the stack name.")),
 		mcp.WithBoolean("detach",
@@ -651,7 +636,7 @@ func removeStack(ws *workspace.Workspace, name string, force bool) *mcp.CallTool
 
 func registerStackUpTool(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 	tool := mcp.NewTool("stack_up",
-		mcp.WithDescription("Bring a feature stack up. devstack marks the stack up, marks its workspace active, and folds its <workspace>:<service>:<stack> resources into the one host Tilt daemon. It then enables and triggers them, so that the stack's services start. A resource that is only registered does not run.\n"+
+		mcp.WithDescription("Bring a feature stack up: marks it up, loads its resources into the host daemon, and starts its services.\n"+
 			"devstack also builds the replica if it is absent, and starts the shared set. The stack stops DEVSTACK_STOP_AFTER from now (default 24h). To keep it up longer, use stack_extend.\n"+
 			"The tool reports which services it started. They are starting, and not started, so read status before you draw a conclusion. This tool mirrors 'devstack stack up'.\n"+
 			"devstack checks each worktree against origin: a repo on the stack's branch against that branch, and a detached repo against the default branch. If a worktree is behind, the result names stack_resync. stack_up does not resync.\n"+
@@ -754,7 +739,7 @@ func registerStackUpTool(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 
 func registerStackDownTool(mcpServer *server.MCPServer, ws *workspace.Workspace) {
 	tool := mcp.NewTool("stack_down",
-		mcp.WithDescription("Stop a feature stack's services in the host daemon. devstack marks the stack down, so nothing of it runs any more. It then regenerates the host Tiltfile, so that the running daemon drops the stack's <workspace>:<service>:<stack> resources. This tool mirrors 'devstack stack down'. "+
+		mcp.WithDescription("Stop a feature stack's services in the host daemon and mark the stack down (mirrors 'devstack stack down'). "+
 			"It leaves the stack's worktrees and its record intact. To remove those, use stack_rm. It does not stop the shared set. "+
 			"This workspace can declare lifecycle HOOKS on stack.down. They fire on their own. A failure does not block the stack from coming down, so it means that the external cleanup probably did not happen. Retry with the hooks tool (action=\"run\", event=\"stack.down\")."),
 		mcp.WithString("name", mcp.Required(),

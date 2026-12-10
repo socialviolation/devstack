@@ -554,16 +554,32 @@ func printServiceOrientation(ws *workspace.Workspace, rw *config.ResolvedWorkspa
 		return
 	}
 
+	worktreeDirs := map[string]string{}
+	for _, rec := range recs {
+		if containsString(rec.Members, service) {
+			if wt := rec.Worktrees[service]; wt != "" {
+				worktreeDirs[wt] = wt
+			}
+		}
+	}
+	branchLabels := gitinfo.ReadAll(worktreeDirs)
+
 	var rows []serviceOrientation
 	for _, rec := range recs {
 		if !containsString(rec.Members, service) {
 			continue
 		}
+		branch := rec.Branch
+		if wt := rec.Worktrees[service]; wt != "" {
+			if lbl := branchLabels[wt].Label(); lbl != "" {
+				branch = lbl
+			}
+		}
 		row := serviceOrientation{
 			stack:  rec.Name,
 			state:  "down",
 			port:   "-",
-			branch: rec.Branch,
+			branch: branch,
 			note:   rec.Note,
 			here:   rec.Name == hereStack,
 		}
